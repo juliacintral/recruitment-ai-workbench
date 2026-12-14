@@ -2,8 +2,26 @@ import type { Handler } from '@netlify/functions'
 
 const GROQ_API_KEY = process.env.GROQ_API_KEY
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
-// Modelo estável e atual — troque aqui se precisar atualizar futuramente
-const DEFAULT_MODEL = 'llama-3.3-70b-versatile'
+
+// Lista de modelos tentados em ordem. Se um for removido pelo Groq (404),
+// a função tenta o próximo automaticamente. Para forçar um modelo, defina
+// a variável de ambiente GROQ_MODEL no painel da Netlify.
+const MODEL_CANDIDATES = [
+  process.env.GROQ_MODEL,
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'llama-3.1-8b-instant'
+].filter((m, i, arr): m is string => !!m && arr.indexOf(m) === i)
+
+function sanitizeJsonString(raw: string): string {
+  const match = raw.match(/\{[\s\S]*\}/)
+  const jsonCandidate = match ? match[0] : raw
+  return jsonCandidate.replace(
+    /"((?:[^"\\]|\\.)*)"/g,
+    (_m, inner: string) =>
+      `"${inner.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`
+  )
+}
 
 export const handler: Handler = async (event) => {
   if (event.httpMethod !== 'POST') {
@@ -14,7 +32,7 @@ export const handler: Handler = async (event) => {
     return {
       statusCode: 500,
       body: JSON.stringify({
-        error: 'GROQ_API_KEY não configurada no servidor. Acesse o painel do Netlify → Site Settings → Environment Variables e adicione GROQ_API_KEY com sua chave do https://console.groq.com'
+        error: 'GROQ_API_KEY não configurada no servidor. Acesse o painel da Netlify → Site configuration → Environment variables e adicione GROQ_API_KEY.'
       })
     }
   }
@@ -32,58 +50,70 @@ export const handler: Handler = async (event) => {
 
   const isStructured = body.text?.format?.type === 'json_schema'
 
-  const groqBody: any = {
-    model: DEFAULT_MODEL,
-    messages,
-    temperature: 0.7,
-    max_tokens: 4096
-  }
-
+  let finalMessages = messages
   if (isStructured) {
-    groqBody.response_format = { type: 'json_object' }
     const schemaName = body.text?.format?.name || 'output'
     const schemaStr = JSON.stringify(body.text?.format?.schema || {}, null, 2)
-    // Injeta schema como system message para Groq aderir à estrutura
-    groqBody.messages = [
+    finalMessages = [
       {
         role: 'system',
-        content: `Responda APENAS com JSON válido seguindo exatamente o schema "${schemaName}" abaixo. Nenhum texto fora do JSON.\n\nSchema:\n${schemaStr}`
+        content: `Responda APENAS com JSON válido seguindo exatamente o schema "${schemaName}" abaixo. Sem markdown, sem texto fora do JSON. Strings com vários parágrafos devem usar \\n, nunca quebras de linha literais.\n\nSchema:\n${schemaStr}`
       },
       ...messages
     ]
   }
 
-  try {
-    const response = await fetch(GROQ_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${GROQ_API_KEY}`
-      },
-      body: JSON.stringify(groqBody)
-    })
+  let lastStatus = 500
+  let lastError = 'Nenhum modelo disponível.'
 
-    const data = await response.json() as any
+  for (const model of MODEL_CANDIDATES) {
+    const groqBody: any = {
+      model,
+      messages: finalMessages,
+      temperature: 0.7,
+      max_tokens: 4096
+    }
+    if (isStructured) groqBody.response_format = { type: 'json_object' }
 
-    if (!response.ok) {
-      const groqError = data?.error?.message || JSON.stringify(data)
-      return {
-        statusCode: response.status,
-        body: JSON.stringify({ error: `Erro da API Groq (${response.status}): ${groqError}` })
+    try {
+      const response = await fetch(GROQ_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${GROQ_API_KEY}`
+        },
+        body: JSON.stringify(groqBody)
+      })
+
+      const data = (await response.json()) as any
+
+      if (response.ok) {
+        const rawText: string = data.choices?.[0]?.message?.content || ''
+        const outputText = isStructured ? sanitizeJsonString(rawText) : rawText
+        return {
+          statusCode: 200,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ output_text: outputText, model })
+        }
       }
-    }
 
-    const outputText: string = data.choices?.[0]?.message?.content || ''
+      lastStatus = response.status
+      lastError = data?.error?.message || JSON.stringify(data)
 
-    return {
-      statusCode: 200,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ output_text: outputText })
+      const modelGone =
+        response.status === 404 ||
+        data?.error?.code === 'model_not_found' ||
+        data?.error?.code === 'model_decommissioned'
+      if (!modelGone) break
+    } catch (err: any) {
+      lastStatus = 500
+      lastError = err.message
+      break
     }
-  } catch (err: any) {
-    return {
-      statusCode: 500,
-      body: JSON.stringify({ error: `Erro interno na função: ${err.message}` })
-    }
+  }
+
+  return {
+    statusCode: lastStatus,
+    body: JSON.stringify({ error: `Erro da API Groq (${lastStatus}): ${lastError}` })
   }
 }
