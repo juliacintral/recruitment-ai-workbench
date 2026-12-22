@@ -39,7 +39,7 @@ export async function generateCV(cvText: string, jobDescription: string, lang: C
       input: [{ role: 'user', content: buildCVPrompt(cvText, jobDescription, lang) }],
       text: { format: { type: 'json_schema', name: 'cv_insi', strict: true, schema: cvSchema } },
       temperature: 0.2,
-      max_tokens: 7000
+      max_tokens: 4500
     })
   })
 

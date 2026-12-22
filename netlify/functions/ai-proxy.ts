@@ -3,9 +3,9 @@ import type { Handler } from '@netlify/functions'
 const GROQ_API_KEY = process.env.GROQ_API_KEY
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
 
-// Lista de modelos tentados em ordem. Se um for removido pelo Groq (404),
-// a função tenta o próximo automaticamente. Para forçar um modelo, defina
-// a variável de ambiente GROQ_MODEL no painel da Netlify.
+// Lista de modelos tentados em ordem. Se um for removido pelo Groq (404) ou
+// estourar o limite por minuto (429), a função tenta o próximo automaticamente.
+// Para forçar um modelo primeiro, defina GROQ_MODEL no painel da Netlify.
 const MODEL_CANDIDATES = [
   process.env.GROQ_MODEL,
   'openai/gpt-oss-120b',
@@ -105,11 +105,12 @@ export const handler: Handler = async (event) => {
       lastStatus = response.status
       lastError = data?.error?.message || JSON.stringify(data)
 
-      const modelGone =
+      const tryNext =
         response.status === 404 ||
+        response.status === 429 ||
         data?.error?.code === 'model_not_found' ||
         data?.error?.code === 'model_decommissioned'
-      if (!modelGone) break
+      if (!tryNext) break
     } catch (err: any) {
       lastStatus = 500
       lastError = err.message
