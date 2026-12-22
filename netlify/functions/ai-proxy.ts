@@ -50,6 +50,11 @@ export const handler: Handler = async (event) => {
 
   const isStructured = body.text?.format?.type === 'json_schema'
 
+  const temperature =
+    typeof body.temperature === 'number' ? Math.min(Math.max(body.temperature, 0), 1) : 0.7
+  const maxTokens =
+    typeof body.max_tokens === 'number' ? Math.min(Math.max(Math.floor(body.max_tokens), 256), 8000) : 4096
+
   let finalMessages = messages
   if (isStructured) {
     const schemaName = body.text?.format?.name || 'output'
@@ -70,8 +75,8 @@ export const handler: Handler = async (event) => {
     const groqBody: any = {
       model,
       messages: finalMessages,
-      temperature: 0.7,
-      max_tokens: 4096
+      temperature,
+      max_tokens: maxTokens
     }
     if (isStructured) groqBody.response_format = { type: 'json_object' }
 

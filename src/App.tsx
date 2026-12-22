@@ -2,14 +2,16 @@ import { useState } from 'react'
 import { JDPanel } from './components/JDPanel'
 import { InterviewPanel } from './components/InterviewPanel'
 import { OutreachPanel } from './components/OutreachPanel'
+import { CVPanel } from './components/CVPanel'
 import { ErrorBoundary } from './components/ErrorBoundary'
 
-type TabKey = 'jd' | 'interview' | 'outreach'
+type TabKey = 'jd' | 'interview' | 'outreach' | 'cv'
 
 const TABS: { key: TabKey; icon: string; label: string; desc: string }[] = [
   { key: 'jd',        icon: '📄', label: 'Job Description', desc: 'Gera JD completa + .docx' },
   { key: 'interview', icon: '🎯', label: 'Roteiro Técnico',   desc: 'Entrevista de 30 min' },
   { key: 'outreach',  icon: '💬', label: 'LinkedIn Outreach', desc: 'Abordagem estratégica' },
+  { key: 'cv',        icon: '🧾', label: 'CV Insi',           desc: 'Currículo no modelo Insi + .docx' },
 ]
 
 export default function App() {
@@ -67,7 +69,7 @@ export default function App() {
             <h2>{current.icon} {current.label}</h2>
             <p>{current.desc}</p>
           </div>
-          {sharedBase && activeTab !== 'jd' && (
+          {sharedBase && (activeTab === 'interview' || activeTab === 'outreach') && (
             <span className="shared-pill">✓ JD carregada</span>
           )}
         </div>
@@ -76,6 +78,7 @@ export default function App() {
           {activeTab === 'jd'        && <JDPanel        onJDGenerated={setSharedBase} />}
           {activeTab === 'interview' && <InterviewPanel  sharedBase={sharedBase} />}
           {activeTab === 'outreach'  && <OutreachPanel   sharedBase={sharedBase} />}
+          {activeTab === 'cv'        && <CVPanel />}
         </ErrorBoundary>
 
       </main>
